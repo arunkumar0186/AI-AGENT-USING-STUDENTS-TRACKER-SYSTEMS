@@ -1,0 +1,75 @@
+from django.shortcuts import render, redirect
+from django.contrib.auth import login
+from django.contrib.auth.decorators import login_required
+from django.contrib import messages
+from django.db.models import Count, Q
+from django.utils import timezone
+from datetime import datetime, timedelta
+from .forms import UserRegistrationForm, UserUpdateForm, UserProfileForm
+from .models import UserProfile
+from attendance_app.models import Class, Student, Attendance
+
+def register(request):
+    if request.method == 'POST':
+        form = UserRegistrationForm(request.POST, request.FILES)
+        if form.is_valid():
+            user = form.save()
+            login(request, user)
+            messages.success(request, 'Your account has been created! You are now logged in.')
+            return redirect('dashboard')
+    else:
+        form = UserRegistrationForm()
+    return render(request, 'accounts/register.html', {'form': form})
+
+@login_required
+def profile(request):
+    if request.method == 'POST':
+        user_form = UserUpdateForm(request.POST, instance=request.user)
+        profile_form = UserProfileForm(request.POST, request.FILES, instance=request.user.profile)
+        
+        if user_form.is_valid() and profile_form.is_valid():
+            user_form.save()
+            profile_form.save()
+            messages.success(request, 'Your profile has been updated!')
+            return redirect('profile')
+    else:
+        user_form = UserUpdateForm(instance=request.user)
+        profile_form = UserProfileForm(instance=request.user.profile)
+    
+    context = {
+        'user_form': user_form,
+        'profile_form': profile_form
+    }
+    return render(request, 'accounts/profile.html', context)
+
+@login_required
+def dashboard(request):
+    # Get today's date
+    today = timezone.now().date()
+    
+    # Calculate statistics
+    total_classes = Class.objects.count()
+    total_students = Student.objects.count()
+    today_attendance = Attendance.objects.filter(date=today).count()
+    
+    # Calculate attendance rate (last 30 days)
+    thirty_days_ago = today - timedelta(days=30)
+    total_attendance = Attendance.objects.filter(date__gte=thirty_days_ago).count()
+    total_possible = Student.objects.count() * 30  # Assuming daily attendance
+    attendance_rate = round((total_attendance / total_possible * 100) if total_possible > 0 else 0)
+    
+    # Get recent attendance records
+    recent_attendance = Attendance.objects.select_related('student__class_enrolled', 'marked_by').order_by('-date')[:5]
+
+    # Get upcoming classes (show recent classes)
+    upcoming_classes = Class.objects.order_by('-created_at')[:5]
+    
+    context = {
+        'total_classes': total_classes,
+        'total_students': total_students,
+        'today_attendance': today_attendance,
+        'attendance_rate': attendance_rate,
+        'recent_attendance': recent_attendance,
+        'upcoming_classes': upcoming_classes,
+    }
+    return render(request, 'accounts/dashboard.html', context)
